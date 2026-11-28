@@ -247,3 +247,8 @@ def scan(
         every.extend(collisions(found, label))
         aside.extend(labels_set_aside(found, label))
     return every, unreadable, aside, label_census(seen, label)
+
+
+def total_por_clase(conteos, clase):
+    """Total declarado de una clase; ausente cuenta como ninguno."""
+    return conteos.get(clase, 0)
