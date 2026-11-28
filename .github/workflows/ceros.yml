@@ -1,0 +1,19 @@
+# The gate lives in frontera-runner and is referenced by pin: nothing is copied here.
+# It does not replace `ratchet.yml`, which orders the suite; this measures something else:
+# whether a pull request adds an implicit zero — a `.get(key, 0)` — that can be read as a
+# measured count when it is a default.
+name: ceros
+
+# One trigger only: a pull request's base has a sha; a dispatch does not, and a gate that does
+# not know what to subtract from publishes a conjecture, not a verdict.
+on:
+  pull_request:
+
+jobs:
+  ceros:
+    uses: alexisromtz-lab/frontera-runner/.github/workflows/reusable-ceros.yml@v0.2.2
+    # No `with`: the six implicit zeros this tree already has are counters — `counts.get(kind, 0)`
+    # (cli.py:218 and :278) and `aside.get`/`read.get` (scanner.py:208-211) — where zero is the
+    # neutral element of a sum, not a measurement that went missing. They are not declared: the
+    # gate subtracts the base tree and cancels them itself, and declaring them would write into
+    # YAML what the instrument already measures.
