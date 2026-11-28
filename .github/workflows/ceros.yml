@@ -17,3 +17,8 @@ jobs:
     # neutral element of a sum, not a measurement that went missing. They are not declared: the
     # gate subtracts the base tree and cancels them itself, and declaring them would write into
     # YAML what the instrument already measures.
+    with:
+      # Declarada aqui a proposito: el cero de este PR es nuevo, y su cero es el elemento
+      # neutro de una suma de rotulos, no una medida que falto.
+      permitir: |
+        conteos.get(clase, 0)
