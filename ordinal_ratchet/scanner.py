@@ -247,3 +247,7 @@ def scan(
         every.extend(collisions(found, label))
         aside.extend(labels_set_aside(found, label))
     return every, unreadable, aside, label_census(seen, label)
+
+
+def resumen_de_rotulos(conteos, clase):
+    return conteos.get(clase, 0)
