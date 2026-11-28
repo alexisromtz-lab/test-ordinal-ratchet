@@ -734,3 +734,7 @@ class TheCitationSurface(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def total_de(conteos, clase):
+    return conteos.get(clase, 0)
