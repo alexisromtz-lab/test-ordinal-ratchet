@@ -12,8 +12,6 @@ on:
 jobs:
   ceros:
     uses: alexisromtz-lab/frontera-runner/.github/workflows/reusable-ceros.yml@v0.2.2
-    with:
-      excluir: "tests"
     # No `with`: the six implicit zeros this tree already has are counters — `counts.get(kind, 0)`
     # (cli.py:218 and :278) and `aside.get`/`read.get` (scanner.py:208-211) — where zero is the
     # neutral element of a sum, not a measurement that went missing. They are not declared: the
