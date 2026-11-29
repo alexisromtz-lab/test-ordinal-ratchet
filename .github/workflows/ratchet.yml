@@ -7,7 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install .
+      # pytest is not needed to test the tool, but it is the runner the mutation
+      # harness drives: without it, its "every mutant died" reading comes from an
+      # interpreter that never ran a test (measured 29-Nov-2026).
+      - run: pip install . pytest
       - run: python -m unittest discover -s tests -q
       - run: test-ordinal-ratchet tests
       - run: test-ordinal-ratchet --version

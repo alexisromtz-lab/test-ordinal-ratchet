@@ -892,7 +892,20 @@ class TheMutationHarness(unittest.TestCase):
 
     def test_a_red_baseline_is_not_a_sweep(self) -> None:
         """A mutant dying over a red baseline says nothing about the mutation."""
-        done = self._mutar(PYTEST_ADDOPTS="-k zzz_declares_nothing")
+        # Stated, not assumed: making the baseline fail needs a runner that can run.
+        # Measured 29-Nov-2026: CI used an interpreter without pytest, and this case
+        # failed naming the wrong cause — the same defect one level up.
+        self.assertEqual(
+            0,
+            subprocess.run(
+                [sys.executable, "-c", "import pytest"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode,
+            "ENTORNO_SIN_PYTEST: this case needs a runner to make the baseline fail "
+            "(the CI job installs pytest for exactly this reason)",
+        )
+        done = self._mutar(PYTEST_ADDOPTS="-k zz_declares_nothing")
         self.assertEqual(2, done.returncode, done.stderr.decode())
         self.assertIn("BASE_EN_ROJO", done.stderr.decode())
         self.assertEqual("", done.stdout.decode(), "a red baseline published a sweep")
