@@ -11,6 +11,12 @@ identifiers get reused when branches merge.
           injective: `-k test_36` and the reports cannot tell them apart.
   shared  the same ordinal in different classes of one file. Legal: separate
           scopes, both run. Counted and published, never charged by default.
+  early_runner_exit
+          a `test*` definition placed BELOW `if __name__ == "__main__":
+          unittest.main()`. The file runs, prints OK, and leaves those tests
+          unregistered: the namespace `unittest.main()` collects from is a
+          snapshot taken before they exist. Published always, charged by
+          `--strict`.
 
 Read with `ast`, not with regular expressions: a name inside a docstring or a
 comment is not a definition.
@@ -34,14 +40,24 @@ RE_ORDINAL = re.compile(r"^test_(\d+)")
 SHADOW = "shadow"
 ORDINAL = "ordinal"
 SHARED = "shared"
+EARLY_RUNNER_EXIT = "early_runner_exit"
 
 #: Only these can be frozen into the baseline. `shared` is counted and published
 #: but never fails by default: two classes of one file may reuse an ordinal
-#: without a single test stopping to run. `shadow` is never here: it is a test
-#: that no longer runs, so a baseline that could hold it would turn the guard
-#: into decoration on the first `--write-baseline`.
+#: without a single test stopping to run. `shadow` and `early_runner_exit` are
+#: never here: both are tests that no longer run, so a baseline that could hold
+#: them would turn the guard into decoration on the first `--write-baseline`.
 RATCHETED = (ORDINAL,)
-CLASSES = (SHADOW, ORDINAL, SHARED)
+CLASSES = (SHADOW, ORDINAL, SHARED, EARLY_RUNNER_EXIT)
+
+#: Runners that read the module's globals AT THE INSTANT they execute.
+#: `unittest.main()` collects from the `__main__` namespace, so a definition
+#: placed below it is never registered: the file prints `OK` while carrying
+#: tests nobody ran. `pytest.main([__file__])` is deliberately NOT here: it
+#: re-reads the file from disk, and measured against a real case (a guard at
+#: :1307 with 9 tests behind it) it collected 67 of 67 -- charging it would be a
+#: false positive on a legal file.
+RUNNERS_OF_THE_SNAPSHOT = ("unittest.main",)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +85,12 @@ class Collision:
                 self.scope,
                 self.name,
                 self.first,
+            )
+        if self.kind == EARLY_RUNNER_EXIT:
+            return (
+                "%s:%d %s.%s sits below the `__main__` runner at :%d"
+                " (running the file directly collects the namespace before it exists)"
+                % (self.path, self.line, self.scope, self.name, self.first)
             )
         if self.kind == SHARED:
             return "%s:%d %s since :%d (legal: no test stops running)" % (
@@ -100,6 +122,55 @@ def definitions(source: str, path: str) -> List[Definition]:
     """`test*` definitions of one source, with their scope. `ast` or nothing."""
     tree = ast.parse(source)
     return list(_definitions(tree.body, "module", path))
+
+
+def _calls(node: ast.AST, target: str) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call) and ast.unparse(sub.func) == target:
+            return True
+    return False
+
+
+def early_exits_of(source: str, path: str) -> List[Collision]:
+    """Tests defined BELOW a `__main__` runner that reads the namespace too early.
+
+    The guard is not the defect: at the end of a module it is the canonical
+    idiom, and the scan is silent there. The defect is the order. Measured on a
+    real file of the corpus this was found in
+    (`tests/test_preparar_manifiesto_evidencia.py`, guard at :265, one class
+    behind it): running the file printed `Ran 17 tests ... OK` with RC 0, and a
+    collector that reads the file printed 27 -- ten tests were absent from every
+    direct run, and nothing said so.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []  # already unreadable elsewhere: one verdict per file, not two
+    body = tree.body
+    found: List[Collision] = []
+    seen = set()
+    for index, node in enumerate(body):
+        if not isinstance(node, ast.If) or "__main__" not in ast.unparse(node.test):
+            continue
+        if not any(_calls(node, runner) for runner in RUNNERS_OF_THE_SNAPSHOT):
+            continue
+        for d in _definitions(body[index + 1 :], "module", path):
+            key = (d.scope, d.name, d.line)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(
+                Collision(EARLY_RUNNER_EXIT, path, d.scope, d.name, d.line, node.lineno)
+            )
+    return found
+
+
+def early_exits(sources: Dict[str, str]) -> List[Collision]:
+    """Every `early_runner_exit` of the universe, path by path."""
+    every: List[Collision] = []
+    for path in sorted(sources):
+        every.extend(early_exits_of(sources[path], path))
+    return every
 
 
 def collisions(

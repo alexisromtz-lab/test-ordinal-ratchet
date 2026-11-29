@@ -12,11 +12,13 @@ depending on where they land:
 | `shadow` | same name, **same scope** | **yes**: Python keeps the last binding, the first one disappears |
 | `ordinal` | different names, **same number, same scope** | no, but `-k test_36` and reports stop disambiguating |
 | `shared` | same number, **different classes of the same file** | no: separate scopes, both run |
+| `early_runner_exit` | a `test*` **below** `if __name__ == "__main__": unittest.main()` | **yes**: the runner collects the module's namespace before the definition exists |
 
 The case that started this tool was a `shared` one: two classes of the same file declaring
 `test_36`, git with zero textual conflicts, both tests running. The honest conclusion is that ordinal
-ambiguity was **not** a lost test — which is why the tool separates the three classes instead of
-counting them together.
+ambiguity was **not** a lost test — which is why the tool separates the classes instead of counting
+them together. The fourth one came from the other direction: a file that runs green, reports `OK`,
+and leaves ten of its own tests out of every direct run — measured below, with the count.
 
 ## Install
 
@@ -25,7 +27,7 @@ No runtime dependencies, Python ≥ 3.9:
 ```console
 $ pip install .
 $ test-ordinal-ratchet tests
-test-ordinal-ratchet: 1 file · shadow 0 · ordinal 0 · shared 0
+test-ordinal-ratchet: 1 file · shadow 0 · ordinal 0 · shared 0 · early-exit 0
 RC 0: no new collisions over .ordinal-ratchet.json, on 1 of 1 file read
 ```
 
@@ -33,11 +35,15 @@ Those zeros are the honest reading of this repository's own single test file, no
 yours. The 320-file counts that appear further down belong to the benchmark corpus named in
 [Declared limits](#declared-limits), and no command in this section reports them.
 
+The benchmark tables were measured before `v0.3.0` added the fourth counter, so they publish three.
+That column is `NO_MEDIDO` over that corpus until it is re-scanned, not zero — a transcript here
+that the command beside it would not print is the `v0.2.6` defect in console clothes.
+
 Without installing anything:
 
 ```console
 $ python -m ordinal_ratchet tests
-test-ordinal-ratchet: 1 file · shadow 0 · ordinal 0 · shared 0
+test-ordinal-ratchet: 1 file · shadow 0 · ordinal 0 · shared 0 · early-exit 0
 RC 0: no new collisions over .ordinal-ratchet.json, on 1 of 1 file read
 ```
 
@@ -285,6 +291,49 @@ test-ordinal-ratchet: 320 files · shadow 0 · ordinal 39 · shared 57
 RC 1: no baseline to ratchet against
 ```
 
+### A runner that leaves its last tests behind
+
+`if __name__ == "__main__": unittest.main()` at the end of a module is the canonical idiom, and the
+scan is silent there. In the **middle** of a module it is a population defect: `unittest.main()`
+collects from the `__main__` namespace **as it stands at that instant**, so every `test*` defined
+below the guard is in the file, in the repository and in the CI log — and in no direct run of that
+file. Nothing says so: the run prints `OK`.
+
+Measured on a real file of the corpus this tool was auditing (guard at `:265`, one class behind it):
+
+```console
+$ python tests/test_preparar_manifiesto_evidencia.py
+Ran 17 tests in 6.840s
+
+OK
+$ python -m pytest --collect-only -q tests/test_preparar_manifiesto_evidencia.py | tail -1
+27 tests collected
+$ test-ordinal-ratchet tests/test_preparar_manifiesto_evidencia.py
+test-ordinal-ratchet: 1 file · shadow 0 · ordinal 0 · shared 10 · early-exit 10
+  test_preparar_manifiesto_evidencia.py:316 TestTipoRepoAtSha.test_01_… sits below the `__main__` runner at :265 (running the file directly collects the namespace before it exists)
+  …
+```
+
+Ten tests, `RC 0` both ways, and the ten that were missing are the ten the tool names by line — the
+same ten the `shared` counter sees from the other side, because that class reuses the ordinals of the
+class above the guard.
+
+**`pytest.main()` is a different object, and it is not charged.** It re-reads the file from disk, so
+definitions below it do run. Measured against the one file in the same corpus that carries that shape
+(guard at `:1307`, nine test functions behind it): **67 passed**, 67 collected, none left out.
+Charging that shape would be a false positive on a legal file, so the detector names exactly one
+runner, `unittest.main`, and a test pins the counter-example where it can be re-measured.
+
+The class is **published always** and **charged by `--strict`**, for the reason `shared` is: a
+repository that is green today would otherwise turn red the day the counter arrives, and a guard that
+breaks adoption on contact is not adopted. It is **never frozen into a baseline**: like `shadow`, it
+is a test that does not run, so a baseline that could hold it would turn this into decoration.
+
+Census of the corpus where it was found: **357** tracked test files, **1** with the defect
+(**10** definitions behind the guard) and **1** benign `pytest.main` guard. The audit tables above
+were measured before this counter existed and were not re-scanned for it: that column is
+`NO_MEDIDO` there, not zero.
+
 ### What a zero is a zero over
 
 Three identities hold at once, and every term is published, so no term has to be inferred from
@@ -295,8 +344,9 @@ files(any convention) = found  + other_patterns        the glob chose a universe
 found                 = parsed + unparsed              a file that does not parse is not a zero
 ordinal_space(parsed) = read   + set_aside             per file, with locus (label_files)
 
-charged = ordinal collisions inside read               the ratchet lives here
-shadow  = every parsed definition, set-aside included  never frozen into a baseline, never "debt"
+charged    = ordinal collisions inside read                 the ratchet lives here
+shadow     = every parsed definition, set-aside included    never frozen into a baseline, never "debt"
+early_exit = test* defined below a `__main__` runner        never frozen; published always, charged by --strict
 ```
 
 A count that cannot be located is not a measurement, so none is published alone: `unparsed`,
@@ -311,7 +361,7 @@ A count that cannot be located is not a measurement, so none is published alone:
 | `--write-baseline` | freeze the current counts as inherited debt |
 | `--label-pattern REGEX` | tests whose **name** matches are not read as sequence ordinals (never affects `shadow`); counted per definition, with locus |
 | `--detail` | list every row, including the ones that are not charged |
-| `--strict` | also fail (`RC 1`) when two scopes of one file reuse a number |
+| `--strict` | also fail (`RC 1`) when two scopes of one file reuse a number, or when a `test*` sits below a `__main__` runner |
 | `--strict-syntax` | fail (`RC 2`) when any file does not parse, instead of reading the rest |
 | `--version` | the installed distribution's version — the number to quote when reporting a finding |
 | `--json` | machine-readable output: counts, every collision, `ups`/`zombies`, `unparsed`, `labels_set_aside` (with `lineno`), `label_files` (`read`/`set_aside` per file), `patterns`, `other_patterns`, `rc` |
@@ -569,7 +619,7 @@ A full workflow is in `.github/workflows/ratchet.yml`.
 
 ## How this is tested
 
-57 tests, and a mutation audit of the tests themselves. A passing test says the code does what the
+67 tests, and a mutation audit of the tests themselves. A passing test says the code does what the
 test asserts; it does not say the test would notice if the code stopped doing it, and a guard whose
 removal no test notices is not a guard — it is a comment with a colour.
 
@@ -577,14 +627,15 @@ removal no test notices is not a guard — it is a comment with a colour.
 python tools/mutar.py
 ```
 
-The harness holds **29 mutations**, each hoisting one promise out of `scanner.py`, `cli.py`,
+The harness holds **32 mutations**, each hoisting one promise out of `scanner.py`, `cli.py`,
 `__init__.py` or the citation surface: the
 ordinal needs its underscore, `async def` is read, a class body is read, a repeated name in one scope
 is a shadow, the label declaration is honoured in the ordinal pass, a frozen glob **and** a frozen
 label pattern are both checked on read, a shadow can never be frozen into the baseline, two homonym
 roots keep two keys, the version a consumer reads is the installed distribution's on both
-surfaces (`__version__` and `--version`), and a citation names the version the distribution
-declares. Every anchor must appear exactly once before anything is
+surfaces (`__version__` and `--version`), a citation names the version the distribution
+declares, only a runner that snapshots the namespace is charged with leaving tests behind, and that
+count can never be frozen into a baseline. Every anchor must appear exactly once before anything is
 written; the whole tree is copied into a temporary directory and the suite runs there, so nothing
 touches the checkout. The sandbox is the repository and not a pair of directories on purpose: with
 only `ordinal_ratchet/` and `tests/` copied, a test that reads `CITATION.cff` fails in *every*
@@ -610,7 +661,7 @@ ratcheted and an unratcheted count leaked the unratcheted one into the frozen ba
 falsifier per hole, and one strengthened to a file that carries both kinds of debt:
 
 ```
-29 mutations · 29 killed · 0 survived
+32 mutations · 32 killed · 0 survived
 CONTROL survived CONTROL: a keyword no test asserts survives
 ```
 
@@ -662,15 +713,22 @@ the wheel.
   `b/tests/test_x.py`), each key is prefixed with the argument it came from, so both files are
   measured; the same file reached twice is measured once. Keying on the relative path alone silently
   dropped the second file — collisions included.
+- **The `__main__` detector names one runner, and only at module level.** `unittest.main()`,
+  `unittest.main(module=…)` and `raise SystemExit(unittest.main())` are read; a runner reached
+  through an alias (`from unittest import main as run`) or wrapped in a helper function is invisible
+  here, and so is a guard nested inside a `try` or a function body. `pytest.main` is excluded on
+  purpose and with a measurement behind the exclusion, not a preference.
 
 ## Cite this
 
 `CITATION.cff` and `.zenodo.json` carry the same facts the distribution declares — title, version
-`0.2.7`, author, ORCID, MIT — and the tests compare them against `pyproject.toml`, because a
+`0.3.0`, author, ORCID, MIT — and the tests compare them against `pyproject.toml`, because a
 citation that names a version nobody released is the `v0.2.6` defect in a new place. The mutation
 audit inverts the citation version too.
 
-**DOI: `10.5281/zenodo.24547853`** (version 0.2.7, concept `10.5281/zenodo.24547852`). The deposit
+**DOI: `10.5281/zenodo.24547853`** (version 0.2.7, concept `10.5281/zenodo.24547852`). A version's
+DOI is minted with its deposit and not before, so this line moves when the deposit exists and not
+when the version does. The deposit
 is deliberate rather than automatic: a DOI cannot be withdrawn, so it is a decision, not a side
 effect. It is the only identifier this work can carry that survives a repository rename, a deleted
 post and a dead domain — so this section names it, `CITATION.cff` names it, and a test fails if the

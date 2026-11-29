@@ -174,8 +174,9 @@ MUTATIONS: List[Mutation] = [
     ),
     Mutation(
         "ordinal_ratchet/cli.py",
-        "    if args.strict and totals[scanner.SHARED]:\n        rc = 1",
-        "    if False:\n        rc = 1",
+        "    if args.strict and (totals[scanner.SHARED] or totals[scanner.EARLY_RUNNER_EXIT]):\n"
+        "        rc = 1",
+        "    if args.strict and totals[scanner.EARLY_RUNNER_EXIT]:\n        rc = 1",
         "--strict charges a shared ordinal",
     ),
     Mutation(
@@ -225,6 +226,24 @@ MUTATIONS: List[Mutation] = [
         'version: "%s"' % _DECLARED_VERSION,
         'version: "0.0.0"',
         "a citation names the version the distribution declares",
+    ),
+    Mutation(
+        "ordinal_ratchet/scanner.py",
+        'RUNNERS_OF_THE_SNAPSHOT = ("unittest.main",)',
+        "RUNNERS_OF_THE_SNAPSHOT = ()",
+        "only a runner that snapshots the namespace is charged",
+    ),
+    Mutation(
+        "ordinal_ratchet/scanner.py",
+        "RATCHETED = (ORDINAL,)",
+        "RATCHETED = (ORDINAL, EARLY_RUNNER_EXIT)",
+        "tests left behind a runner are never frozen into the baseline",
+    ),
+    Mutation(
+        "ordinal_ratchet/cli.py",
+        "if args.strict and (totals[scanner.SHARED] or totals[scanner.EARLY_RUNNER_EXIT]):",
+        "if args.strict and totals[scanner.SHARED]:",
+        "--strict charges the tests a runner left behind",
     ),
 ]
 

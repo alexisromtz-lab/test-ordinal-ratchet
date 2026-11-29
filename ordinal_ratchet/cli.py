@@ -320,7 +320,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="also fail when two scopes of one file reuse an ordinal",
+        help="also fail when two scopes of one file reuse an ordinal, or when a"
+        " `test*` definition sits below a `__main__` runner",
     )
     parser.add_argument(
         "--strict-syntax",
@@ -367,7 +368,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _declare_other(other, outside=True)
         return 2
 
-    cols, unreadable, set_aside, census = scanner.scan(_read(files), label)
+    sources = _read(files)
+    cols, unreadable, set_aside, census = scanner.scan(sources, label)
+    cols = cols + scanner.early_exits(sources)
     parsed = len(files) - len(unreadable)
     if not parsed:
         for u in unreadable:
@@ -463,7 +466,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     ups, zombies = _compare(measured, baseline.debt, [u.path for u in unreadable])
     rc = 1 if (ups or zombies or totals[scanner.SHADOW]) else 0
-    if args.strict and totals[scanner.SHARED]:
+    if args.strict and (totals[scanner.SHARED] or totals[scanner.EARLY_RUNNER_EXIT]):
         rc = 1
 
     if other and not args.json:
@@ -525,12 +528,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return rc
 
     print(
-        "test-ordinal-ratchet: %s · shadow %d · ordinal %d · shared %d"
+        "test-ordinal-ratchet: %s · shadow %d · ordinal %d · shared %d · early-exit %d"
         % (
             _files(len(files)) if not unreadable else "%d of %s" % (parsed, _files(len(files))),
             totals[scanner.SHADOW],
             totals[scanner.ORDINAL],
             totals[scanner.SHARED],
+            totals[scanner.EARLY_RUNNER_EXIT],
         )
     )
     if unreadable:
@@ -580,6 +584,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "  (%d shared ordinals across scopes: legal, no test is lost;"
             " --detail lists them, --strict charges them)" % hidden_shared
         )
+    if totals[scanner.EARLY_RUNNER_EXIT] and not args.strict:
+        print(
+            "  (%d test definitions sit below a `__main__` runner: the file runs green"
+            " without them; --strict charges them)"
+            % totals[scanner.EARLY_RUNNER_EXIT]
+        )
     if ups and not baseline_present:
         print(
             "  (no baseline at %s: nothing is ratcheted yet, so all measured debt is charged;"
@@ -607,6 +617,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             causes.append("%d declare resolved debt" % len(zombies))
         if args.strict and totals[scanner.SHARED]:
             causes.append("%d shared ordinals charged by --strict" % totals[scanner.SHARED])
+        if args.strict and totals[scanner.EARLY_RUNNER_EXIT]:
+            causes.append(
+                "%d test definitions hidden behind a `__main__` runner, charged by --strict"
+                % totals[scanner.EARLY_RUNNER_EXIT]
+            )
         print("RC 1: " + " · ".join(causes))
     else:
         print(
