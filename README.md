@@ -623,7 +623,7 @@ A full workflow is in `.github/workflows/ratchet.yml`.
 
 ## How this is tested
 
-67 tests, and a mutation audit of the tests themselves. A passing test says the code does what the
+69 tests, and a mutation audit of the tests themselves. A passing test says the code does what the
 test asserts; it does not say the test would notice if the code stopped doing it, and a guard whose
 removal no test notices is not a guard — it is a comment with a colour.
 
@@ -649,11 +649,32 @@ That is why one row is a **control** rather than a mutation: editing a keyword i
 something no test asserts — must *survive*. A control that dies means the harness is measuring its
 own incomplete sandbox, and the audit reports `RC 2` instead of a green it did not earn.
 
+The control arrives *after* the sweep, so it can name the fact but not the cause — and the two
+causes that matter look exactly like a clean sweep. Measured 29-Nov-2026, a stock
+`cpython-3.12` without pytest printed **`32 mutations · 32 killed · 0 survived`**: every mutant
+died of `ModuleNotFoundError`, not one test ran, and the diagnosis of record was «an anchor is
+missing», which was false. The harness now names the environment **before the first mutant**, and
+publishes nothing when it cannot measure it:
+
+```console
+$ python3.12 tools/mutar.py            # an interpreter without pytest
+RC 2: ENTORNO_SIN_PYTEST: … cannot import pytest (ModuleNotFoundError: No module named 'pytest')
+$ PYTEST_ADDOPTS='-k zzz' python3 tools/mutar.py
+RC 2: BASE_EN_ROJO: the unmutated suite fails (RC 5); a mutant that dies over a red baseline is
+not evidence about the mutation
+```
+
+Both cases exit `2` with **empty stdout**: there is no sweep to read, so none is printed. A red
+baseline is charged for the same reason as a missing runner — a mutant that "dies" before the
+mutation is asked anything has not been measured either.
+
 | RC | meaning |
 | -- | -- |
 | `0` | every mutation was killed |
 | `1` | at least one survived — it names the promise that has no falsifier |
-| `2` | the harness cannot measure: an anchor is missing or is not unique |
+| `2` | the harness cannot measure: an anchor is missing or is not unique (`ANCLA`), the
+interpreter has no pytest (`ENTORNO_SIN_PYTEST`), or the unmutated suite does not pass
+(`BASE_EN_ROJO`) |
 
 The first run — 26 mutations at the time — left **8** alive: 4 were the harness's own anchors landing on a missing or
 duplicated line, and **4 were real holes** — a `testcase` name (pytest collects `test*`, not

@@ -864,5 +864,52 @@ class TheCitationSurface(unittest.TestCase):
                       "the Cite this section names a version the package does not declare")
 
 
+class TheMutationHarness(unittest.TestCase):
+    """Every mutant dies when the environment is broken — and `N/N` is not a measurement."""
+
+    root = Path(__file__).resolve().parents[1]
+
+    def _mutar(self, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(self.root / "tools" / "mutar.py")],
+            cwd=str(self.root),
+            env=dict(os.environ, **env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def test_without_a_runner_it_aborts_before_mutating(self) -> None:
+        """Measured 29-Nov-2026 on a stock cpython-3.12: no pytest, and the sweep read
+        `32 mutations · 32 killed · 0 survived` — the count of a suite never run."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "pytest.py").write_text(
+                "raise ImportError('stub: this interpreter has no runner')\n", encoding="utf-8"
+            )
+            done = self._mutar(PYTHONPATH=tmp)
+        self.assertEqual(2, done.returncode, done.stderr.decode())
+        self.assertIn("ENTORNO_SIN_PYTEST", done.stderr.decode())
+        self.assertEqual("", done.stdout.decode(), "a broken environment published a sweep")
+
+    def test_a_red_baseline_is_not_a_sweep(self) -> None:
+        """A mutant dying over a red baseline says nothing about the mutation."""
+        # Stated, not assumed: making the baseline fail needs a runner that can run.
+        # Measured 29-Nov-2026: CI used an interpreter without pytest, and this case
+        # failed naming the wrong cause — the same defect one level up.
+        self.assertEqual(
+            0,
+            subprocess.run(
+                [sys.executable, "-c", "import pytest"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode,
+            "ENTORNO_SIN_PYTEST: this case needs a runner to make the baseline fail "
+            "(the CI job installs pytest for exactly this reason)",
+        )
+        done = self._mutar(PYTEST_ADDOPTS="-k zz_declares_nothing")
+        self.assertEqual(2, done.returncode, done.stderr.decode())
+        self.assertIn("BASE_EN_ROJO", done.stderr.decode())
+        self.assertEqual("", done.stdout.decode(), "a red baseline published a sweep")
+
+
 if __name__ == "__main__":
     unittest.main()
