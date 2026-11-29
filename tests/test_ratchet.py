@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -170,7 +171,9 @@ def test_1_real():
 
     def test_shadow_and_ordinal_are_not_counted_twice_over_the_same_pair(self) -> None:
         tally = scanner.count(scanner.collisions(scanner.definitions(LAW_WITH_SHADOW, "law.py")))
-        self.assertEqual(tally, {"shadow": 1, "ordinal": 0, "shared": 0})
+        self.assertEqual(
+            tally, {"shadow": 1, "ordinal": 0, "shared": 0, "early_runner_exit": 0}
+        )
 
     def test_a_file_that_does_not_parse_is_unreadable_not_zero(self) -> None:
         _cols, unreadable, _aside, census = scanner.scan({"law.py": "def test_1(:\n"})
@@ -583,7 +586,10 @@ class TheRatchetBites(unittest.TestCase):
         rc, out = _run(self._argv() + ["--json"])
         self.assertEqual(rc, 0, out)
         data = json.loads(out)
-        self.assertEqual(data["total"], {"shadow": 0, "ordinal": 0, "shared": 1})
+        self.assertEqual(
+            data["total"],
+            {"shadow": 0, "ordinal": 0, "shared": 1, "early_runner_exit": 0},
+        )
         self.assertEqual(data["rc"], 0)
         self.assertEqual(data["collisions"][0]["name"], "ordinal 36 in 2 scopes")
 
@@ -618,6 +624,132 @@ class TheRatchetBites(unittest.TestCase):
         finally:
             os.chdir(here)
         self.assertEqual([key for key, _ in files], ["test_a.py"])
+
+
+# Real shape, taken from a corpus file that ran green without ten of its tests:
+# `unittest.main()` collects from the `__main__` namespace as it stands at that
+# instant, so everything defined below the guard is in the file and in no run.
+LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS = """
+import unittest
+
+
+class TheEarly(unittest.TestCase):
+    def test_1_this_one_runs(self):
+        pass
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TheLate(unittest.TestCase):
+    def test_2_this_one_never_runs(self):
+        pass
+
+    def test_3_neither_does_this_one(self):
+        pass
+"""
+
+# The measured counter-example that keeps the detector honest: `pytest.main`
+# re-reads the file from disk, so definitions after it DO run (67 collected of
+# 67 on the real case). Charging this shape would be a false positive.
+LAW_WITH_PYTEST_MAIN_BEFORE_THE_TESTS = """
+import unittest
+
+
+if __name__ == "__main__":
+    import pytest
+
+    raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+class TheLate(unittest.TestCase):
+    def test_2_this_one_still_runs(self):
+        pass
+"""
+
+
+class TheRunnerThatLeavesTestsBehind(unittest.TestCase):
+    """A guard in the middle is not a style problem: it is a population problem.
+
+    The file is green, the count is short and nothing says which tests are
+    missing. `unittest.main()` snapshots the namespace; the count the tool
+    publishes is the number of definitions that snapshot does not contain.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.baseline = self.root / ".ordinal-ratchet.json"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _argv(self):
+        return [str(self.root), "--baseline", str(self.baseline)]
+
+    def test_a_definition_below_the_runner_is_published_and_named(self) -> None:
+        _write(self.root, "tests/test_a.py", LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS)
+        rc, out = _run(self._argv())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("early-exit 2", out)
+        self.assertIn("sits below the `__main__` runner at", out)
+        self.assertIn("test_2_this_one_never_runs", out)
+        self.assertIn("test_3_neither_does_this_one", out)
+        self.assertNotIn("test_1_this_one_runs sits below", out)
+
+    def test_strict_charges_it(self) -> None:
+        _write(self.root, "tests/test_a.py", LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS)
+        rc, out = _run(self._argv() + ["--strict"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("hidden behind a `__main__` runner, charged by --strict", out)
+
+    def test_the_guard_at_the_end_is_the_canonical_idiom(self) -> None:
+        _write(
+            self.root,
+            "tests/test_a.py",
+            "import unittest\n\n\nclass TheOne(unittest.TestCase):\n"
+            "    def test_1_a(self):\n        pass\n\n\n"
+            'if __name__ == "__main__":\n    unittest.main()\n',
+        )
+        rc, out = _run(self._argv() + ["--strict"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("early-exit 0", out)
+
+    def test_pytest_main_is_not_charged(self) -> None:
+        _write(self.root, "tests/test_a.py", LAW_WITH_PYTEST_MAIN_BEFORE_THE_TESTS)
+        rc, out = _run(self._argv() + ["--strict"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("early-exit 0", out)
+
+    def test_the_count_is_what_direct_execution_leaves_out(self) -> None:
+        path = _write(self.root, "tests/test_a.py", LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS)
+        direct = subprocess.run(
+            [sys.executable, str(path)], cwd=str(self.root), capture_output=True, text=True
+        )
+        self.assertEqual(direct.returncode, 0, direct.stderr)
+        self.assertIn("Ran 1 test", direct.stderr)  # unittest reports on stderr
+        rc, out = _run(self._argv())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("early-exit 2", out)
+
+    def test_the_baseline_cannot_absorb_it(self) -> None:
+        _write(self.root, "tests/test_a.py", LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS)
+        _run(self._argv() + ["--write-baseline"])
+        frozen = json.loads(self.baseline.read_text(encoding="utf-8"))["debt"]
+        self.assertEqual(frozen, {})
+        rc, out = _run(self._argv())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("early-exit 2", out)
+
+    def test_the_json_carries_the_class(self) -> None:
+        _write(self.root, "tests/test_a.py", LAW_WITH_THE_RUNNER_BEFORE_THE_TESTS)
+        rc, out = _run(self._argv() + ["--json"])
+        self.assertEqual(rc, 0, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["total"][scanner.EARLY_RUNNER_EXIT], 2)
+        kinds = {c["kind"] for c in payload["collisions"]}
+        self.assertIn(scanner.EARLY_RUNNER_EXIT, kinds)
 
 
 class ThePublishedIdentity(unittest.TestCase):
