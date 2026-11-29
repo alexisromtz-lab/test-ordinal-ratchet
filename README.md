@@ -55,8 +55,12 @@ package modules, produce identical JSON over `Textualize/rich` (63 files, 2 shad
 answer `--version` with the version their metadata declares.
 
 ```console
-$ uvx --from git+https://github.com/alexisromtz-lab/test-ordinal-ratchet@v0.2.6 test-ordinal-ratchet tests
+$ uvx --from git+https://github.com/alexisromtz-lab/test-ordinal-ratchet@v0.3.0 test-ordinal-ratchet tests
 ```
+
+Measured on `2026-11-29`: that exact command builds `c01e136` and answers `--version` with
+`test-ordinal-ratchet 0.3.0` — the tag, the metadata and the console script are one fact, which is
+what the paragraph below is about.
 
 That last clause is the reason for `v0.2.6`: `import ordinal_ratchet; __version__` answered `0.1.0`
 in a `0.2.5` wheel — two surfaces for one fact, one of them stale since `v0.1.0`, and nothing
