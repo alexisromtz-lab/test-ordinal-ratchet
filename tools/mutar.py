@@ -6,8 +6,16 @@ row below inverts one documented behaviour of `ordinal_ratchet`; the suite has
 to fail for each of them. A row that survives names a behaviour nobody pins,
 and that is the finding — not the tool's opinion of itself.
 
+A mutant dies when the suite fails, so the harness is only worth what its
+environment is worth. Before it mutates anything it names that environment: an
+interpreter with no pytest kills every mutant on import and the sweep reads
+`N/N` with nothing tested (measured 29-Nov-2026 on a stock cpython-3.12), and a
+baseline that is already red kills them all the same way.
+
 Dev tool, not shipped in the wheel. RC 0 every mutant dies · RC 1 survivors ·
-RC 2 the harness itself cannot measure (an anchor is missing or not unique).
+RC 2 the harness itself cannot measure: an anchor is missing or not unique
+(`ANCLA`), the target interpreter cannot import pytest (`ENTORNO_SIN_PYTEST`),
+or the unmutated suite does not pass (`BASE_EN_ROJO`).
 """
 
 from __future__ import annotations
@@ -260,6 +268,47 @@ CONTROLS: List[Mutation] = [
 ]
 
 
+def preflight() -> "int | None":
+    """Name the environment before mutating: RC 2 when a death would prove nothing.
+
+    Two failures look exactly like a clean sweep, because both make every mutant
+    "die": no runner, and a red baseline. Neither is measured by the sweep, and
+    the control that catches them afterwards names the wrong cause — so both are
+    measured here, before the first mutant, and each keeps its own name.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", "import pytest"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if done.returncode != 0:
+        lines = done.stdout.decode("utf-8", "replace").strip().splitlines()
+        print(
+            "RC 2: ENTORNO_SIN_PYTEST: %s cannot import pytest (%s); aborting before the "
+            "first mutant — without a runner every mutant dies on import and the sweep "
+            "would publish a green nobody measured"
+            % (sys.executable, lines[-1] if lines else "no output"),
+            file=sys.stderr,
+        )
+        return 2
+    base = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests"],
+        cwd=str(ROOT),
+        env=dict(os.environ, PYTHONPATH=str(ROOT)),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if base.returncode != 0:
+        print(
+            "RC 2: BASE_EN_ROJO: the unmutated suite fails (RC %d); a mutant that dies "
+            "over a red baseline is not evidence about the mutation"
+            % base.returncode,
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
 def one(mutation: Mutation) -> str:
     """None when the mutant is dead (the suite fails), else why it lived."""
     with tempfile.TemporaryDirectory(prefix="mut-") as tmp:
@@ -291,6 +340,10 @@ def main(argv: List[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="machine-readable result")
     args = parser.parse_args(argv)
+
+    corte = preflight()
+    if corte is not None:
+        return corte
 
     rows = []
     controls = []
